@@ -1,4 +1,5 @@
-const CACHE = 'sms-template-v11';
+
+const CACHE = 'sms-template-v12';
 const HOME = './index.html';
 
 const FILES = [
@@ -18,14 +19,14 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(
+    caches.keys()
+      .then(keys => Promise.all(
         keys.filter(key =>
           key.startsWith('sms-template-') &&
           key !== CACHE
         ).map(key => caches.delete(key))
-      )
-    ).then(() => self.clients.claim())
+      ))
+      .then(() => self.clients.claim())
   );
 });
 
