@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="ja">
 <meta charset="utf-8">
@@ -31,10 +32,13 @@ summary{cursor:pointer;font-weight:bold}
 .item{border-bottom:1px solid #dde6eb;padding:10px 0}
 .item button{width:auto;margin-right:5px}
 .notice{color:#167044;font-size:14px;min-height:20px}
+#newReport{margin-top:14px;font-weight:bold}
+#clearAll{margin-top:14px;border-color:#e6b0b0;font-weight:bold}
 </style>
 <main>
-<h1>工事連絡SMS <small>Ver.1.1</small></h1>
+<h1>工事連絡SMS <small>Ver.1.2</small></h1>
 <small id="status"></small>
+<button id="newReport">＋ 新規作成</button>
 <section>
 <label>テンプレート</label>
 <select id="template"></select>
@@ -92,6 +96,7 @@ summary{cursor:pointer;font-weight:bold}
 <button id="save">履歴に保存</button>
 <button class="secondary" id="next">次のお客様</button>
 <button class="secondary" id="regen">本文を再生成</button>
+<button class="danger" id="clearAll">入力内容を全消去</button>
 </section>
 
 <section>
@@ -173,7 +178,7 @@ return localDate(d)
 
 function defaults(){
 return {
-version:11,
+version:12,
 templates:[
 {name:'工事前日連絡',text:original,days:1},
 {name:'工事前々日連絡',text:original,days:2}
@@ -182,7 +187,8 @@ lines:[],
 companies:[],
 history:[],
 draft:{},
-selected:0
+selected:0,
+cleared:false
 }
 }
 
@@ -215,7 +221,7 @@ if(!Array.isArray(a.companies))a.companies=[];
 if(!Array.isArray(a.history))a.history=[];
 if(!a.draft||typeof a.draft!=='object')a.draft={};
 
-if(a.draft.company&&!a.companies.includes(a.draft.company)){
+if(Number(x.version||0)<11&&a.draft.company&&!a.companies.includes(a.draft.company)){
 a.companies.push(a.draft.company)
 }
 
@@ -223,7 +229,8 @@ a.lines=[...new Set(a.lines.filter(v=>typeof v==='string'&&v.trim()))];
 a.companies=[...new Set(a.companies.filter(v=>typeof v==='string'&&v.trim()))];
 
 a.selected=Math.max(0,Math.min(Number(a.selected)||0,a.templates.length-1));
-a.version=11;
+a.cleared=!!a.cleared;
+a.version=12;
 return a
 }
 
@@ -249,7 +256,7 @@ function persist(){
 s.draft=collect();
 s.edited=edited;
 s.current=current;
-s.version=11;
+s.version=12;
 
 try{
 localStorage.setItem(key,JSON.stringify(s));
@@ -261,6 +268,7 @@ $('status').textContent='保存できません。バックアップしてくだ�
 
 function opts(){
 for(let k of ['start','end']){
+$(k).replaceChildren(new Option('選択してください',''));
 for(let i=0;i<48;i++){
 let v=`${String(i>>1).padStart(2,'0')}:${i%2?'30':'00'}`;
 $(k).add(new Option(v,v))
@@ -343,6 +351,21 @@ return ''
 }
 
 function generate(force=false){
+if(force){
+edited=false;
+s.cleared=false
+}
+
+if(s.cleared){
+$('weekday').textContent='';
+$('body').value='';
+$('count').textContent='0文字';
+syncSelect('line');
+syncSelect('company');
+persist();
+return
+}
+
 let d=collect();
 let dt=new Date(d.date+'T12:00:00');
 
@@ -350,9 +373,7 @@ let day=isNaN(dt)
 ?'◯月◯日 ◯曜日'
 :`${dt.getMonth()+1}月${dt.getDate()}日 ${'日月火水木金土'[dt.getDay()]}曜日`;
 
-$('weekday').textContent=day;
-
-if(force)edited=false;
+$('weekday').textContent=d.date?day:'';
 
 if(!edited){
 let relative=relativeDate(d.date);
@@ -374,7 +395,7 @@ let text=s.templates[s.selected].text;
 
 if(!relative){
 text=text.replace(/\{relative\}の/g,'')
-.replace(/\{relative\}、/g,'')
+.replace(/\{relative}、/g,'')
 }
 
 $('body').value=text
@@ -391,6 +412,50 @@ persist()
 
 function allowRegenerate(){
 return !edited||confirm('手動編集した本文を破棄して再生成しますか？')
+}
+
+function resetNotices(){
+$('lineNotice').textContent='';
+$('companyNotice').textContent=''
+}
+
+function newReport(){
+if(!confirm('現在の入力内容をリセットして新規作成しますか？\n登録情報と保存済み履歴は残ります。'))return;
+
+current=null;
+edited=false;
+s.cleared=false;
+
+restore({});
+resetNotices();
+generate(true);
+scrollTo(0,0)
+}
+
+function clearAll(){
+if(!confirm('現在の入力内容をすべて消去しますか？\n未保存の本文も消去されます。\n登録情報と保存済み履歴は残ります。'))return;
+
+current=null;
+edited=false;
+s.cleared=true;
+
+restore({
+name:'',
+phone:'',
+line:'',
+company:'',
+staff:'',
+date:'',
+start:'',
+end:'',
+night:false,
+body:''
+});
+
+resetNotices();
+generate();
+alert('入力内容を全消去しました');
+scrollTo(0,0)
 }
 
 function archive(){
@@ -437,6 +502,7 @@ open.onclick=()=>{
 if(!confirm('現在の入力を履歴の内容に置き換えますか？'))return;
 
 current=h.id;
+s.cleared=false;
 
 let index=s.templates.findIndex(t=>t.name===h.templateName);
 s.selected=index>=0?index:Math.max(0,Math.min(h.selected||0,s.templates.length-1));
@@ -495,6 +561,7 @@ return
 
 values.push(v);
 $(k).value=v;
+s.cleared=false;
 
 renderSelect(k);
 renderList(k);
@@ -581,8 +648,12 @@ renderHistory();
 renderList('line');
 renderList('company');
 
+$('newReport').onclick=newReport;
+$('clearAll').onclick=clearAll;
+
 for(let k of ids){
 $(k).addEventListener('input',()=>{
+s.cleared=false;
 if(k==='body')edited=true;
 generate()
 })
@@ -646,12 +717,18 @@ body:''
 });
 
 current=null;
+resetNotices();
 generate(true)
 };
 
 $('search').oninput=renderHistory;
 
 $('copy').onclick=async()=>{
+if(!$('body').value.trim()){
+alert('本文がありません');
+return
+}
+
 try{
 await navigator.clipboard.writeText($('body').value);
 alert('コピーしました')
@@ -671,7 +748,10 @@ alert('電話番号を確認してください');
 return
 }
 
-if(!$('date').value||$('start').value>$('end').value){
+if(!$('date').value||
+!$('start').value||
+!$('end').value||
+$('start').value>$('end').value){
 alert('日付・時間を確認してください');
 return
 }
