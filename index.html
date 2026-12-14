@@ -1,0 +1,427 @@
+ <!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#164e63">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>工事連絡SMS</title>
+<style>
+*{box-sizing:border-box}
+body{font:16px system-ui;background:#eef4f7;color:#173342;margin:0}
+main{max-width:700px;margin:auto;padding:16px}
+section{background:white;border-radius:14px;padding:16px;margin:12px 0}
+label{display:block;margin:12px 0 4px}
+input,select,textarea,button{font:inherit;padding:11px;border:1px solid #b6cbd3;border-radius:8px;width:100%;background:white;color:inherit}
+button{background:#164e63;color:white;margin:5px 0;cursor:pointer}
+textarea{min-height:280px}
+h1{font-size:24px}
+small{color:#526b76}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+input[type=checkbox]{width:auto}
+details{margin:10px 0}
+button.secondary{background:#e6eff3;color:#173342}
+</style>
+<main>
+<h1>工事連絡SMS <small>Ver.1.0</small></h1>
+<small id="status"></small>
+<section>
+<label>テンプレート</label>
+<select id="template"></select>
+<label>お客様名</label>
+<input id="name">
+<label>送信先電話番号</label>
+<input id="phone" type="tel">
+<label>回線名（光の前）</label>
+<input id="line" list="lines">
+<datalist id="lines"></datalist>
+<button class="secondary" id="addLine">回線名を登録</button>
+<label>会社名</label>
+<input id="company">
+<label>担当者名</label>
+<input id="staff">
+<label>工事予定日</label>
+<input id="date" type="date">
+<small id="weekday"></small>
+<div class="grid">
+<div>
+<label>開始時間</label>
+<select id="start"></select>
+</div>
+<div>
+<label>終了時間</label>
+<select id="end"></select>
+</div>
+</div>
+<label><input type="checkbox" id="night"> 夜分のお詫びを入れる</label>
+</section>
+<section>
+<h2>SMS本文</h2>
+<textarea id="body"></textarea>
+<small id="count"></small>
+<button id="sms">SMSアプリを開く</button>
+<button id="copy">本文をコピー</button>
+<button id="save">履歴に保存</button>
+<button class="secondary" id="next">次のお客様</button>
+<button class="secondary" id="regen">本文を再生成</button>
+</section>
+<section>
+<details>
+<summary>履歴・検索</summary>
+<input id="search" placeholder="名前・日付・電話番号">
+<div id="history"></div>
+</details>
+<details>
+<summary>テンプレート管理</summary>
+<label>名称</label>
+<input id="tname">
+<label>本文（差し込み記号：{name} {line} {company} {staff} {date} {start} {end} {night} {relative}）</label>
+<textarea id="ttext"></textarea>
+<button id="tsave">選択中のテンプレートを更新</button>
+<button id="tadd">新規テンプレートとして保存</button>
+<button class="secondary" id="tdel">選択中を削除</button>
+</details>
+<details>
+<summary>バックアップ</summary>
+<button id="export">バックアップ保存</button>
+<input id="import" type="file" accept="application/json,.json">
+</details>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const key='construction_sms_v1';
+const original=`{name}　様
+お世話になっております。
+{line}光インターネット工事を請け負っております
+{company}の{staff}と申します。
+{night}
+{relative}の工事についてメッセージを送らせて頂いておりました。
+
+{relative}、{date}
+{start}前後から{end}前後の間にお伺いさせて頂く予定となっております。
+又、交通事情等によってはお時間前後する場合も御座いますのでご理解頂けますと幸甚です。
+またその際は再度ご連絡させて頂きます。
+
+また、お家の特定が出来ない場合やお立ち会いが出来ない場合、お立ち会い者様が未成年者等の場合、建物所有者様、管理会社様や大家さま等に工事についてのご了承を得ていない等の場合は工事が延期となってしまう可能性が御座いますのでご理解の程宜しくお願い致します。
+
+作業前に施行方法につきましては詳しくご説明させて頂く予定となっておりますが、工事時間の目安としましては1.2時間程度を目処としております。
+工事時間が多く掛かりそうな場合は再度ご説明、ご相談させて頂きます。
+
+御訪問日時の御都合が合わない様でしたら、お手数をお掛け致しますが、折り返しの御連絡をお願い致します。`;
+
+const localDate=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+
+const tomorrow=()=>{
+let d=new Date();
+d.setDate(d.getDate()+1);
+return localDate(d)
+};
+
+let s={
+templates:[{name:'工事前日連絡',text:original}],
+lines:[],
+history:[],
+draft:{},
+selected:0
+};
+
+try{
+let x=JSON.parse(localStorage.getItem(key));
+if(x)s=x
+}catch(e){}
+
+const ids=['name','phone','line','company','staff','date','start','end','night','body'];
+let edited=false,current=null;
+
+function collect(){
+return Object.fromEntries(ids.map(k=>[k,k==='night'?$(k).checked:$(k).value]))
+}
+
+function persist(){
+s.draft=collect();
+s.edited=edited;
+s.current=current;
+try{
+localStorage.setItem(key,JSON.stringify(s));
+$('status').textContent='端末内に保存済み'
+}catch(e){
+$('status').textContent='保存できません。バックアップを保存してください'
+}
+}
+
+function opts(){
+for(let k of ['start','end']){
+for(let i=0;i<48;i++){
+let v=`${String(i>>1).padStart(2,'0')}:${i%2?'30':'00'}`;
+$(k).add(new Option(v,v))
+}
+}
+}
+
+function choices(){
+$('template').replaceChildren(...s.templates.map((t,i)=>new Option(t.name,i)));
+s.selected=Math.min(s.selected,s.templates.length-1);
+$('template').value=s.selected;
+$('tname').value=s.templates[s.selected].name;
+$('ttext').value=s.templates[s.selected].text;
+$('lines').replaceChildren(...s.lines.map(v=>new Option(v)))
+}
+
+function restore(d){
+let defaults={
+name:'',
+phone:'',
+line:'',
+company:'',
+staff:'',
+date:tomorrow(),
+start:'09:00',
+end:'11:00',
+night:true,
+body:''
+};
+for(let k of ids){
+let v=d[k]??defaults[k];
+if(k==='night')$(k).checked=v;
+else $(k).value=v
+}
+}
+
+function time(v){
+let [h,m]=v.split(':');
+return v?`${+h}時${m==='00'?'':+m+'分'}`:'◯時'
+}
+
+function generate(force=false){
+let d=collect();
+let dt=new Date(d.date+'T12:00:00');
+let day=isNaN(dt)?'◯月◯日 ◯曜日':`${dt.getMonth()+1}月${dt.getDate()}日 ${'日月火水木金土'[dt.getDay()]}曜日`;
+$('weekday').textContent=day;
+if(force)edited=false;
+
+if(!edited){
+let relative=d.date===tomorrow()?'明日':d.date===localDate(new Date())?'本日':'工事予定日';
+
+let v={
+...d,
+name:d.name||'〇〇',
+line:d.line||'〇〇',
+company:d.company||'〇〇',
+staff:d.staff||'〇〇',
+date:day,
+start:time(d.start),
+end:time(d.end),
+relative,
+night:d.night?'夜分のご連絡大変申し訳ございません。':''
+};
+
+$('body').value=s.templates[s.selected].text
+.replace(/\{(\w+)\}/g,(m,k)=>v[k]??m)
+.replace(/\n{3,}/g,'\n\n')
+.replace('工事予定日の工事について','工事について')
+.replace('工事予定日、','')
+}
+
+$('count').textContent=Array.from($('body').value).length+'文字';
+persist()
+}
+
+function archive(){
+if(!$('name').value.trim()||!$('body').value.trim()){
+alert('お客様名と本文を入力してください');
+return false
+}
+current=current||Date.now().toString();
+s.history=[
+{id:current,data:collect(),selected:s.selected},
+...s.history.filter(x=>x.id!==current)
+];
+persist();
+history();
+return true
+}
+
+function history(){
+let q=$('search').value.toLowerCase();
+$('history').replaceChildren();
+
+for(let h of s.history.filter(x=>[x.data.name,x.data.phone,x.data.date].join(' ').toLowerCase().includes(q))){
+let b=document.createElement('button');
+b.className='secondary';
+b.textContent=h.data.date+' '+h.data.name+' 様';
+
+b.onclick=()=>{
+if(!confirm('現在の入力を履歴の内容に置き換えますか？'))return;
+current=h.id;
+s.selected=h.selected||0;
+choices();
+restore(h.data);
+edited=true;
+generate();
+scrollTo(0,0)
+};
+
+let del=document.createElement('button');
+del.className='secondary';
+del.textContent='この履歴を削除';
+
+del.onclick=()=>{
+if(confirm('削除しますか？')){
+s.history=s.history.filter(x=>x.id!==h.id);
+persist();
+history()
+}
+};
+
+$('history').append(b,del)
+}
+}
+
+opts();
+choices();
+restore(s.draft);
+edited=!!s.edited;
+current=s.current||null;
+generate();
+history();
+
+for(let k of ids){
+$(k).addEventListener('input',()=>{
+if(k==='body')edited=true;
+generate()
+})
+}
+
+$('template').onchange=()=>{
+s.selected=+$('template').value;
+choices();
+generate(true)
+};
+
+$('regen').onclick=()=>{
+if(!edited||confirm('手動編集を破棄して再生成しますか？'))generate(true)
+};
+
+$('addLine').onclick=()=>{
+let v=$('line').value.trim();
+if(v&&!s.lines.includes(v)){
+s.lines.push(v);
+choices();
+persist()
+}
+};
+
+$('save').onclick=()=>{
+if(archive())alert('履歴に保存しました（送信済みを意味しません）')
+};
+
+$('next').onclick=()=>{
+if($('name').value&&!archive())return;
+let d=collect();
+restore({...d,name:'',phone:'',body:''});
+current=null;
+generate(true)
+};
+
+$('search').oninput=history;
+
+$('copy').onclick=async()=>{
+try{
+await navigator.clipboard.writeText($('body').value);
+alert('コピーしました')
+}catch(e){
+$('body').select();
+if(!document.execCommand('copy'))alert('本文を長押ししてコピーしてください')
+}
+};
+
+$('sms').onclick=()=>{
+let p=$('phone').value.replace(/[\s()-]/g,'');
+if(!/^\+?\d{7,15}$/.test(p)){
+alert('電話番号を確認してください');
+return
+}
+
+if(!$('date').value||$('start').value>$('end').value){
+alert('日付・時間を確認してください');
+return
+}
+
+if(!$('line').value.trim()||!$('company').value.trim()||!$('staff').value.trim()){
+alert('回線名・会社名・担当者名を入力してください');
+return
+}
+
+if(!archive())return;
+
+location.href='sms:'+p+(/iPhone|iPad|iPod/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent($('body').value)
+};
+
+function saveTemplate(add){
+let name=$('tname').value.trim();
+let text=$('ttext').value;
+
+if(!name||!text.trim())return alert('名称と本文を入力してください');
+
+if(add){
+s.templates.push({name,text});
+s.selected=s.templates.length-1
+}else{
+s.templates[s.selected]={name,text}
+}
+
+choices();
+generate(true)
+}
+
+$('tsave').onclick=()=>saveTemplate(false);
+$('tadd').onclick=()=>saveTemplate(true);
+
+$('tdel').onclick=()=>{
+if(s.templates.length===1)return alert('最後のテンプレートは削除できません');
+
+if(confirm('削除しますか？')){
+s.templates.splice(s.selected,1);
+s.selected=0;
+choices();
+generate(true)
+}
+};
+
+$('export').onclick=()=>{
+persist();
+let a=document.createElement('a');
+a.href=URL.createObjectURL(new Blob([JSON.stringify(s)],{type:'application/json'}));
+a.download='sms-backup-'+localDate(new Date())+'.json';
+a.click();
+setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};
+
+$('import').onchange=async e=>{
+try{
+let x=JSON.parse(await e.target.files[0].text());
+
+if(!Array.isArray(x.templates)||!x.templates.length||!x.templates.every(t=>typeof t.name==='string'&&typeof t.text==='string')||!Array.isArray(x.history)||!Array.isArray(x.lines)||!x.draft)throw Error();
+
+if(confirm('現在のデータを上書きしますか？')){
+s=x;
+s.selected=Number.isInteger(s.selected)?Math.max(0,s.selected):0;
+choices();
+restore(s.draft);
+edited=!!s.edited;
+current=s.current||null;
+generate();
+history()
+}
+}catch(e){
+alert('バックアップを読み込めません')
+}
+e.target.value=''
+};
+
+if('serviceWorker'in navigator){
+navigator.serviceWorker.register('./sw.js').catch(()=>{})
+}
+</script>
+</html>
