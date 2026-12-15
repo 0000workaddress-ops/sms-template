@@ -1,55 +1,41 @@
+const CACHE='sms-template-v13';
+const FILES=['./','./index.html','./manifest.json','./icon-192.png'];
 
-const CACHE = 'sms-template-v12';
-const HOME = './index.html';
-
-const FILES = [
-  HOME,
-  './manifest.json',
-  './icon-192.png',
-  './icon-512.png'
-];
-
-self.addEventListener('install', event => {
-  event.waitUntil(
+self.addEventListener('install',e=>
+  e.waitUntil(
     caches.open(CACHE)
-      .then(cache => cache.addAll(FILES))
-      .then(() => self.skipWaiting())
-  );
-});
+    .then(c=>c.addAll(FILES))
+    .then(()=>self.skipWaiting())
+  )
+);
 
-self.addEventListener('activate', event => {
-  event.waitUntil(
+self.addEventListener('activate',e=>
+  e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(
-        keys.filter(key =>
-          key.startsWith('sms-template-') &&
-          key !== CACHE
-        ).map(key => caches.delete(key))
-      ))
-      .then(() => self.clients.claim())
-  );
-});
+    .then(keys=>Promise.all(
+      keys.filter(k=>k.startsWith('sms-template-')&&k!==CACHE)
+      .map(k=>caches.delete(k))
+    ))
+    .then(()=>self.clients.claim())
+  )
+);
 
-self.addEventListener('fetch', event => {
-  const request = event.request;
+self.addEventListener('fetch',e=>{
+  if(e.request.method!=='GET'||new URL(e.request.url).origin!==self.location.origin)return;
 
-  if (request.method !== 'GET') return;
-  if (new URL(request.url).origin !== self.location.origin) return;
-
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).then(async response => {
-        if (response.ok) {
-          const cache = await caches.open(CACHE);
-          await cache.put(HOME, response.clone());
-        }
-        return response;
-      }).catch(() => caches.match(HOME))
-    );
-    return;
-  }
-
-  event.respondWith(
-    fetch(request).catch(() => caches.match(request))
+  e.respondWith(
+    fetch(e.request).then(r=>{
+      if(r.ok){
+        const copy=r.clone();
+        caches.open(CACHE).then(c=>c.put(e.request,copy));
+      }
+      return r;
+    }).catch(async()=>
+      await caches.match(e.request)||
+      (e.request.mode==='navigate'
+        ?await caches.match('./index.html')
+        :Response.error())||
+      Response.error()
+    )
   );
 });
